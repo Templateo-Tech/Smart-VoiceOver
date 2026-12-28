@@ -1,6 +1,7 @@
 """Context-aware Edge synthesis, word-boundary splitting and acoustic prosody shaping."""
 from __future__ import annotations
 
+import math
 import re
 import wave
 from pathlib import Path
@@ -18,9 +19,15 @@ def split_context(path, texts, cues, work):
     import numpy as np
     if len(texts) == 1:
         return [(path, cues)]
-    words = [_spoken(c["word"]) for c in cues]
+    if not isinstance(cues, (list, tuple)) or not cues:
+        return None
+    words = [_spoken(str(c.get("word") or "")) for c in cues]
     expected = [_spoken(t) for t in texts]
-    if not all(expected) or "".join(words) != "".join(expected):
+    if not all(words) or not all(expected) or "".join(words) != "".join(expected):
+        return None
+    if not all(isinstance(c.get("start"), (int, float)) and isinstance(c.get("end"), (int, float))
+               and math.isfinite(c["start"]) and math.isfinite(c["end"])
+               for c in cues):
         return None
     with wave.open(str(path), "rb") as f:
         if f.getsampwidth() != 2 or f.getnchannels() != 1:

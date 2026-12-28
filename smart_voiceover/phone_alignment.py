@@ -1,8 +1,30 @@
 """Local Mandarin CTC alignment. No implicit model downloads."""
 from functools import lru_cache
+import importlib.util
 from pathlib import Path
 import os,re,json
 import numpy as np
+
+def status() -> dict:
+    """本地普通话 CTC 音素对齐模型就绪状态；未下载时如实报告并退回声学估计。"""
+    home = os.environ.get("MANDARIN_CTC_HOME")
+    path = Path(home).expanduser() if home else None
+    weights_ready = bool(path and path.is_dir() and (path / "config.json").is_file()
+                         and (path / "vocab.json").is_file())
+    missing = [name for name in ("torch", "transformers", "pypinyin")
+               if importlib.util.find_spec(name) is None]
+    ready = weights_ready and not missing
+    return {
+        "available": ready,
+        "configured": bool(home),
+        "weights_ready": weights_ready,
+        "dependencies_ready": not missing,
+        "missing_dependencies": missing,
+        "model_dir": str(path) if path else None,
+        "fallback": "acoustic" if not ready else "ctc",
+        "hint": ("" if ready else
+                 "中文神经网络音素对齐模型未就绪；已退回音节核/声学估计（不隐式下载）"),
+    }
 
 def viterbi(logp,ids,blank=0):
     if not ids or len(logp)<len(ids):

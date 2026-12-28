@@ -17,7 +17,7 @@ import wave
 from pathlib import Path
 from typing import Protocol
 
-from . import alignment, ffmpeg as ff
+from . import alignment, ffmpeg as ff, phone_alignment
 
 EDGE_VOICES = {
     "女声·晓晓": "zh-CN-XiaoxiaoNeural",
@@ -98,6 +98,11 @@ def windows_status() -> dict:
     return {"available": bool(installed), "voices": installed}
 
 
+def alignment_status() -> dict:
+    """Check whether the optional local Mandarin CTC phoneme alignment model is ready."""
+    return phone_alignment.status()
+
+
 def indextts_status(index_tts_home: str | Path | None = None,
                     checkpoint_dir: str | Path | None = None) -> dict:
     """Check whether IndexTTS2 code, 2.x weights and runtime dependencies are ready."""
@@ -139,6 +144,7 @@ def status(index_tts_home: str | Path | None = None,
     idx = indextts_status(index_tts_home, checkpoint_dir)
     edge = edge_tts_status()
     win = windows_status()
+    ph = alignment_status()
     chain = []
     if idx["available"]:
         chain.append("IndexTTS2（克隆/情绪/定长）")
@@ -146,9 +152,15 @@ def status(index_tts_home: str | Path | None = None,
         chain.append("edge-tts（免费兜底）")
     if win["available"]:
         chain.append("Windows 本机中文语音")
+    degraded = []
+    if not idx["available"]:
+        degraded.append("IndexTTS 2.5：权重/依赖未就绪，已停用音色克隆与情绪复刻，回退免费/本机引擎")
+    if not ph["available"]:
+        degraded.append("中文神经网络音素对齐模型：未就绪，已退回音节核/声学估计")
     return {
-        "available": bool(chain), "chain": chain,
+        "available": bool(chain), "chain": chain, "degraded": degraded,
         "indextts2": idx, "edge_tts": edge, "windows": win,
+        "phoneme_alignment": ph,
         "hint": "" if chain else "TTS 不可用：pip install edge-tts（免费）或部署 IndexTTS2 权重",
     }
 
@@ -285,10 +297,8 @@ def windows_synthesize(text: str, out_wav: str, *, voice: str | None = None,
                                       segment=segment, expression=expression)
     if not result.get("ok"):
         return result
-    cues = result.get("timestamps") or []
-    word_times = [{"word": c.get("word"), "start": c.get("start"),
-                   "end": c.get("start", 0) + c.get("duration", 0)}
-                  for c in cues if c.get("word")]
+    duration = result.get("actual_duration") or _wav_duration(out_wav)
+    word_times = system_speech._word_times(result.get("timestamps") or [], duration)
     result.update({"provider": "windows", "path": out_wav, "word_times": word_times,
                    "supports_speed": False, "supports_emotion": False})
     return result
@@ -306,15 +316,9 @@ def synthesize(text: str, *, provider: str = "auto", out_path: str,
     if not text:
         return {"ok": False, "reason": "文本为空"}
     if provider == "windows":
-        result = windows_synthesize(text, out_path, voice=voice, speed=speed,
-                                    segment=segment, expression=expression)
-        if result.get("ok") or not fallback:
-            return result
-        fb = edge_tts_synthesize(text, out_path, voice=voice,
-                                 target_duration=target_duration, speed=speed)
-        if fb.get("ok"):
-            fb["fallback_reason"] = result.get("reason")
-        return fb
+        # Explicit offline selection must never silently upload the script to edge-tts.
+        return windows_synthesize(text, out_path, voice=voice, speed=speed,
+                                  segment=segment, expression=expression)
 
     idx = indextts_status(index_tts_home, checkpoint_dir)
     want_index = provider in ("indextts2", "indextts25") or (

@@ -6,6 +6,7 @@ is validated before the plan is accepted; any failure falls back to the rule pla
 """
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from collections.abc import Callable
@@ -225,9 +226,17 @@ def decide(text: str, direction: VoiceDirection | None = None, *, tone: str = "è
         return original
     try:
         tokens = max_tokens or min(16000, max(1800, len(text) * 3))
-        response = llm_call(_SYSTEM_PROMPT,
-                            json.dumps({"text": text, "direction": direction.model_dump()},
-                                       ensure_ascii=False))
+        try:
+            params = inspect.signature(llm_call).parameters
+            accepts_tokens = ("max_tokens" in params
+                              or any(p.kind is inspect.Parameter.VAR_KEYWORD
+                                     for p in params.values()))
+        except (TypeError, ValueError):
+            accepts_tokens = False
+        user_prompt = json.dumps({"text": text, "direction": direction.model_dump()},
+                                 ensure_ascii=False)
+        response = (llm_call(_SYSTEM_PROMPT, user_prompt, max_tokens=tokens)
+                    if accepts_tokens else llm_call(_SYSTEM_PROMPT, user_prompt))
         content = response["content"] if isinstance(response, dict) else response
         plan = Plan.model_validate(json.loads(extract_json(content)))
         if "".join(s.text for s in plan.segments) != text.strip():

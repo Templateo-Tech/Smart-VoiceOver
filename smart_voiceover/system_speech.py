@@ -80,7 +80,8 @@ def render(items: list[tuple[str, str, float]], voice: str | None = None, ssml: 
         raise ValueError("所选系统音色未安装")
     if ssml is not None and len(ssml) != len(items):
         raise ValueError("SSML 数量与合成任务不一致")
-    request = [{"text": text, "path": str(Path(path).resolve()), "rate": speed}
+    request = [{"text": text, "path": str(Path(path).resolve()),
+                "rate": min(2., max(.5, float(speed)))}
                for text, path, speed in items]
     if ssml:
         for item, markup in zip(request, ssml):
@@ -134,6 +135,21 @@ def markup(text, segment, profile, expression=1):
             f'<prosody pitch="{(2**(pitch/12)-1)*100:+.1f}%">{content}</prosody></speak>')
 
 
+def _word_times(cues, duration):
+    """Convert WinRT boundary cues into word intervals with an end time."""
+    out = []
+    for i, cue in enumerate(cues or []):
+        word = cue.get("word")
+        start = cue.get("start")
+        if not word or not isinstance(start, (int, float)) or start < 0:
+            continue
+        end = cues[i + 1].get("start") if i + 1 < len(cues) else None
+        if not isinstance(end, (int, float)) or end <= start:
+            end = min(duration, start + .12) if duration else start + .12
+        out.append({"word": word, "start": round(start, 3), "end": round(end, 3)})
+    return out
+
+
 def synthesize(text, out_path, voice=None, speed=1, segment=None, expression=1):
     from . import ffmpeg as ff
     profile = PROFILES.get(voice or "female_normal")
@@ -142,7 +158,10 @@ def synthesize(text, out_path, voice=None, speed=1, segment=None, expression=1):
     try:
         result = render([(text, out_path, min(2., max(.5, speed * profile['pace'])))],
                         profile['voice'], [markup(text, segment, profile, expression)])[0]
-        result.update(voice=voice or "female_normal", actual_duration=ff.probe(out_path)["duration"],
+        duration = ff.probe(out_path)["duration"]
+        cues = result.get("timestamps") or []
+        result.update(voice=voice or "female_normal", actual_duration=duration,
+                      word_times=_word_times(cues, duration),
                       voice_base=profile['voice'], quality_tier="system", tempo_applied=True)
         return result
     except ValueError as error:

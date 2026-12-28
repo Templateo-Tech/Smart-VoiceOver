@@ -104,7 +104,7 @@ class VoiceoverDraft(BaseModel):
 class TTSRequest(BaseModel):
     text: str = Field(default="", max_length=12000)
     voice_type: str | None = Field(default=None, max_length=80)
-    provider: Literal["auto", "indextts2", "indextts25", "edge-tts"] | None = None
+    provider: Literal["auto", "indextts2", "indextts25", "edge-tts", "windows"] | None = None
     lang: Literal["ZH", "EN", "JA", "ES", "AR"] | None = None
     speed: float = Field(1.0, ge=0.5, le=2.0)
     ref_audio: str | None = Field(default=None, description="Path to a reference WAV for cloning")

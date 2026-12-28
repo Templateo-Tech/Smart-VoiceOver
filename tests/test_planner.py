@@ -80,6 +80,17 @@ def test_model_outage_and_altered_word_spacing_are_reported():
     assert fallback.warnings
 
 
+def test_decide_forwards_max_tokens_to_supporting_callable():
+    seen = {}
+
+    def call(system_prompt, user_prompt, *, max_tokens=None):
+        seen["max_tokens"] = max_tokens
+        return '{"segments":[{"text":"你好。"}]}'
+
+    plan = decide("你好。", llm_call=call, max_tokens=4321)
+    assert plan.planner == "model" and seen["max_tokens"] == 4321
+
+
 def test_input_bounds():
     with pytest.raises(ValueError):
         draft("")

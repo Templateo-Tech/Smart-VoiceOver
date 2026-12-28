@@ -41,7 +41,9 @@ def measure(samples):
                 closing=round(float(np.clip(curve[2],.9,1.1)),2),
                 short_gap=gap(pauses[pauses<25],16),long_gap=gap(pauses[pauses>=25],38),
                 pace=round(float(np.clip(len(peaks)*100/active.sum()/4.7,.88,1.14)),2),
-                pause=round(float(np.clip(np.median(pauses)/21,.7,1.35)),2) if len(pauses) else 1.,
+                # Use 300 ms as the overall neutral pause.
+                # Shrink sparse observations towards neutral and avoid a hard ceiling.
+                pause=round(float(1+.35*np.tanh(np.log(np.median(pauses)/30)*len(pauses)/(len(pauses)+2))),3) if len(pauses) else 1.,
                 emphasis=round(float(np.clip(spread/10,.78,1.22)),2))
 
 

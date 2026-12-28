@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smart-voiceover"
-version = "0.2.0"
+version = "0.2.2"
 description = "Expressive, pause-aware TTS voiceover planning and assembly for real narration"
 readme = "README.md"
 license = {text = "MIT"}
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-edge = ["edge-tts>=6.1"]
+edge = ["edge-tts>=7.2,<8"]
 mandarin = ["pypinyin>=0.50", "transformers>=4.40", "torch>=2.0"]
 test = ["pytest>=8"]
 

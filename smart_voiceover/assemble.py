@@ -26,11 +26,17 @@ def assemble(files: list[str], segments: list[VoiceSegment], output: str, *, bre
         raise ValueError("音频片段与口播计划不一致")
     if breath_mode not in ("pause", "synthetic", "recorded"):
         raise ValueError("未知的换气处理方式")
-    if word_cues is not None and len(word_cues) != len(files):
+    if word_cues is not None and (len(word_cues) != len(files)
+                                  or any(not isinstance(entry, (list, tuple)) for entry in word_cues)):
         raise ValueError("词时间戳与口播计划不一致")
     factors = tempo_factors if tempo_factors is not None else [1.] * len(files)
     if len(factors) != len(files) or any(not .5 <= value <= 2 for value in factors):
         raise ValueError("逐句变速参数无效")
+    for name, value, lo, hi in (("表达力度", expression, 0, 1.5),
+                                ("停顿长度", pause_scale, .5, 1.5),
+                                ("气息强度", breath_gain, 0, 1.5)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+            raise ValueError(f"{name}超出允许范围")
     with tempfile.TemporaryDirectory(prefix="smart_voice_") as work:
         parts, timings, warnings = [], [], []
         recorded = None

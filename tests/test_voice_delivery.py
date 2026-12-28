@@ -134,6 +134,25 @@ def test_syllable_alignment_and_accent_assessment(tmp_path):
     assert review["valid"] and len(review["words"]) == 2
 
 
+def test_split_context_rejects_malformed_cues(tmp_path):
+    assert split_context(str(tmp_path / "missing.wav"), ["你", "好"],
+                         [{"start": None, "end": 1}], tmp_path) is None
+    assert split_context(str(tmp_path / "missing.wav"), ["你", "好"],
+                         [{"word": "你", "start": 0, "end": .2},
+                          {"word": "好", "start": float("nan"), "end": .4}], tmp_path) is None
+
+
+def test_assemble_validates_prosody_ranges_and_word_cues(tmp_path):
+    source = tmp_path / "source.wav"
+    code, log = ff.run(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", str(source)])
+    assert not code, log[-200:]
+    args = ([str(source)], [VoiceSegment(text="你好")], str(tmp_path / "out.wav"))
+    for kwargs in ({"expression": -1}, {"pause_scale": 0}, {"breath_gain": 2},
+                   {"word_cues": [None]}):
+        with pytest.raises(ValueError):
+            assemble(*args, **kwargs)
+
+
 def test_delivery_style_apply_and_curve():
     style = DeliveryStyle(opening=1.05, middle=1.0, closing=.95, short_gap=1.1, long_gap=1.2,
                           pace=1.08, pause=1.15, emphasis=1.12)
@@ -145,3 +164,29 @@ def test_delivery_style_apply_and_curve():
     assert segments[0].pause_ms > 200
     curve = delivery_style.curve(adjusted)
     assert curve and curve[0] > curve[2]
+
+
+def test_pause_profile_preserves_different_breath_lengths(monkeypatch):
+    def pause(frames):
+        energy = np.tile(np.r_[np.full(100, 1500.), np.zeros(frames)], 5)
+        monkeypatch.setattr(delivery_style.vd, "energy", lambda _: energy)
+        return delivery_style.measure(None)["pause"]
+    assert pause(0) == 1
+    assert .65 < pause(22) < 1 < pause(46) < pause(62) < 1.35
+
+
+def test_missing_ctc_model_degrades_to_acoustic_alignment(tmp_path, monkeypatch):
+    monkeypatch.delenv("MANDARIN_CTC_HOME", raising=False)
+    st = phone_alignment.status()
+    assert st["available"] is False and st["fallback"] == "acoustic"
+    assert phone_alignment.align(np.ones(24000), "今天") == []
+    source = tmp_path / "speech.wav"
+    code, log = ff.run(["-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=0.6",
+                        "-ar", "24000", "-ac", "1", str(source)])
+    assert not code, log[-200:]
+    aligned = alignment.align_segment("你好世界", str(source), 0., .6)
+    assert aligned["precision"] in ("syllable", "estimated")
+    assert len(aligned["chars"]) == 4
+    seg = VoiceSegment(text="你好世界", emphasis=["世界"])
+    marks = voice_delivery.shape_syllables(str(source), seg, [], 1.)
+    assert isinstance(marks, list)

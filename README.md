@@ -23,9 +23,26 @@ pip install -e ".[edge,test]"
 
 - FFmpeg 由 `imageio-ffmpeg` 自动提供，也可使用系统 `ffmpeg`；句尾音高曲线需要带 `rubberband` 滤镜的 FFmpeg。
 - 本地 IndexTTS2 推理需另行部署官方代码与权重，设置环境变量 `INDEXTTS_HOME`（指向 `indexTTS2-main` 目录）或通过 `index_tts_home` / `checkpoint_dir` 参数传入；本项目**不包含**任何模型权重或第三方源码，其分发遵循上游许可证（见上游 `INDEX_MODEL_LICENSE` 与 `DISCLAIMER`）。
-- `edge-tts` 为在线免费兜底，无需密钥；合成结果受网络与微软服务可用性影响。
-- `windows` 引擎使用本机已安装的中文语言包，离线运行、无需联网或密钥。
-- 可选 CTC 音素对齐需 `pip install -e ".[mandarin]"` 并设置 `MANDARIN_CTC_HOME` 指向本地模型；未配置时自动退回声学估计，不隐式下载模型。
+- `edge-tts>=7.2,<8` 为在线免费兜底，无需密钥；合成结果受网络与微软服务可用性影响。该版本区间提供 `WordBoundary` 词时间戳。
+- `windows` 引擎使用本机已安装的中文语言包，离线运行、无需联网或密钥；显式选择 `provider="windows"` 时失败不会静默改走在线 Edge 服务。
+- 可选 CTC 音素对齐需 `pip install -e ".[mandarin]"` 并设置 `MANDARIN_CTC_HOME` 指向本地模型；未配置或下载未完成时自动退回声学估计，不隐式下载模型。
+
+## 可选模型与降级状态
+
+以下三个本地大模型**均非运行前提**，下载未完成时 Smart VoiceOver 仍可正常规划、合成与拼接，并通过 `providers.status()` 如实给出降级说明（`degraded` 列表）：
+
+| 可选模型 | 未就绪时的行为 | 就绪后解锁 |
+| --- | --- | --- |
+| MOSS 完整模型 | 本包不依赖 MOSS；无需下载即可运行 | 若宿主另行接入 MOSS 引擎，可作为自定义 `TTSEngine` 注入 |
+| IndexTTS 2.5（本地权重与依赖） | 音色克隆与情绪复刻停用，`auto` 回退免费 edge-tts / Windows 本机中文语音；显式 `fallback=False` 则返回失败 | 零样本音色克隆、情绪文本/参考音频与定长推理 |
+| 中文神经网络音素对齐模型（`MANDARIN_CTC_HOME`） | `phone_alignment.align` 返回空列表，自动退回 `alignment.py` 的音节核/声学估计，不隐式下载 | CTC 韵核边界，用于更精细的重弱音塑形 |
+
+```python
+from smart_voiceover import providers
+
+st = providers.status()
+print(st["chain"], st["degraded"], st["phoneme_alignment"])
+```
 
 ## 快速开始
 
@@ -97,6 +114,7 @@ providers.synthesize("你好，世界。", provider="windows",
 | `delivery_style.measure / upload / apply / curve` | 表达风格参考分析、应用与节奏曲线 |
 | `system_speech.voices / render / markup / synthesize` | Windows WinRT 中文语音桥接（SSML 转义、词边界时间戳） |
 | `synthesize(text, provider="auto", out_path=..., ...)` | 单句合成，封装 IndexTTS2、edge-tts、Windows 与回退 |
+| `providers.status(...) / alignment_status() / phone_alignment.status()` | 报告已就绪引擎链、可选模型降级清单与音素对齐模型状态，不触发任何模型下载 |
 | `smart_synthesize(text, engine=None, ...)` | 端到端：规划 → 风格应用 → 逐句合成 → 拼接，返回完整结果 |
 
 详细能力边界、参数约束与回归说明见 [docs/smart-voiceover.md](docs/smart-voiceover.md)。
@@ -116,7 +134,7 @@ providers.synthesize("你好，世界。", provider="windows",
 | `edge-tts` | 在线调用微软 Edge 神经语音服务 | 将分句文本（及读音词典替换结果）发送至在线服务；不发送参考录音 |
 | `decide(llm_call=...)` | 由调用方注入任意语义模型 | 模型仅输出 JSON 韵律建议；原文与重读/轻读词/气口在包内严格校验，失败即回退规则方案 |
 | IndexTTS2 | 本地外部安装与权重 | 参考音频与情绪文本仅在本机推理，不上传 |
-| `windows` | 本机 WinRT 中文语言包 | 离线合成，文本经 XML 转义后以固定脚本传入 PowerShell，不执行用户命令 |
+| `windows` | 本机 WinRT 中文语言包 | 离线合成，文本经 XML 转义后以固定脚本传入 PowerShell，不执行用户命令；显式选择时失败不会回退在线服务 |
 
 ## 测试
 
@@ -128,6 +146,8 @@ python -m pytest -q
 
 ## 版本更新记录
 
+- **0.2.2**：同步主仓库表达风格 `pause` 标定（300 ms 中性停顿 + 稀疏样本向中性收缩）；新增可选模型就绪状态与降级清单（`providers.status` / `alignment_status` / `phone_alignment.status`），明确 MOSS 完整模型、IndexTTS 2.5 与中文神经网络音素对齐模型下载未完成时仍可用 edge-tts/Windows + 声学估计完整运行；补充对应回归测试。
+- **0.2.1**：修复 Windows 显式离线模式静默回退在线 Edge、Windows 词边界时间戳缺少 `end` 导致重弱音无法对齐、`assemble` 韵律参数与词时间戳元素缺少校验、`split_context` 遇到畸形词时间戳抛异常、`decide(max_tokens=...)` 参数未透传，以及 `TTSRequest.provider` 缺少 `windows`；`edge` 依赖收敛至 `>=7.2,<8`。
 - **0.2.0**：同步 Templateo 主仓库最新 Smart VoiceOver 实现——场景化韵律与语义焦点、跨句表达延续、音节核/CTC 对齐与重弱音塑形、气口拼接与静音抵扣、表达风格参考、Edge 连贯取与 WordBoundary 时间戳、Windows WinRT 桥接、4 角色档位与多语言音色；修复英文缩写误切、焦点词截断、`fallback=False` 失效、IndexTTS2 逐句语速丢失、词时间戳/换气模式/SSML 数量校验与模型气口停顿约束。
 - **0.1.0**：独立开源包初版，规则/模型韵律规划、读音词典、IndexTTS2 与 edge-tts 兜底、逐句拼接。
 
