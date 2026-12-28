@@ -1,8 +1,9 @@
-"""TTS provider adapters: local IndexTTS2 (cloning / emotion / duration) and edge-tts.
+"""TTS provider adapters: local IndexTTS2 (cloning / emotion / duration), edge-tts and Windows.
 
 No model weights, vendor source or reference audio are bundled. IndexTTS2 is loaded from
 an external installation pointed to by ``index_tts_home`` or ``INDEXTTS_HOME``; its
-distributions remain governed by their own upstream licenses.
+distributions remain governed by their own upstream licenses. ``edge-tts`` sends text to
+Microsoft's online speech service; ``windows`` uses the installed OS Chinese language pack.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import wave
 from pathlib import Path
 from typing import Protocol
 
-from . import ffmpeg as ff
+from . import alignment, ffmpeg as ff
 
 EDGE_VOICES = {
     "女声·晓晓": "zh-CN-XiaoxiaoNeural",
@@ -26,6 +27,18 @@ EDGE_VOICES = {
     "女声·晓墨": "zh-CN-XiaomoNeural",
 }
 DEFAULT_EDGE_VOICE = "zh-CN-XiaoxiaoNeural"
+LANG_VOICES = {
+    "EN": ("en-US-JennyNeural", "en-US-GuyNeural"),
+    "JA": ("ja-JP-NanamiNeural", "ja-JP-KeitaNeural"),
+    "ES": ("es-ES-ElviraNeural", "es-ES-AlvaroNeural"),
+    "AR": ("ar-SA-ZariyahNeural", "ar-SA-HamedNeural"),
+}
+NEURAL_PROFILES = {
+    "male_normal": ("zh-CN-YunxiNeural", 1.12, "+0Hz"),
+    "female_normal": ("zh-CN-XiaoxiaoNeural", 1.12, "+0Hz"),
+    "male_professional": ("zh-CN-YunjianNeural", 1.08, "-2Hz"),
+    "female_cute": ("zh-CN-XiaoyiNeural", 1.16, "+4Hz"),
+}
 
 _LOCK = threading.Lock()
 _MODEL = None
@@ -44,6 +57,16 @@ class TTSEngine(Protocol):
                    **kwargs) -> dict: ...
 
 
+def language_voice(lang: str | None, voice: str | None = None) -> str | None:
+    """Resolve a role name to a native voice ID for non-Chinese languages."""
+    pair = LANG_VOICES.get((lang or "ZH").upper())
+    if not pair:
+        return voice
+    if voice and voice.startswith((lang or "ZH").lower() + "-"):
+        return voice
+    return pair[int(voice in ("male_normal", "male_professional", "男声·云希", "男声·云健"))]
+
+
 def _default_home() -> Path:
     return Path(os.environ.get("INDEXTTS_HOME", "indexTTS2-main")).expanduser().resolve()
 
@@ -54,6 +77,25 @@ def _wav_duration(path: str) -> float | None:
             return round(w.getnframes() / max(1, w.getframerate()), 3)
     except Exception:
         return ff.probe(path).get("duration")
+
+
+def _timestamps(wav_path: str, text: str) -> list[dict]:
+    try:
+        res = alignment.align_segment(text, wav_path, 0.0, _wav_duration(wav_path) or 0.0)
+        return [{"char": c.get("c"), "start": c.get("s"), "end": c.get("e")}
+                for c in (res.get("chars") or [])]
+    except Exception:
+        return []
+
+
+def windows_status() -> dict:
+    """Check whether an installed Windows Chinese speech pack is usable."""
+    try:
+        from . import system_speech
+        installed = list(system_speech.voices())
+    except Exception:
+        installed = []
+    return {"available": bool(installed), "voices": installed}
 
 
 def indextts_status(index_tts_home: str | Path | None = None,
@@ -85,7 +127,7 @@ def edge_tts_status() -> dict:
     """Check whether the free edge-tts package is installed."""
     try:
         import edge_tts  # noqa: F401
-        return {"available": True, "voices": EDGE_VOICES,
+        return {"available": True, "voices": EDGE_VOICES, "profiles": list(NEURAL_PROFILES),
                 "note": "微软 Edge 神经语音，免费无需密钥；不支持克隆/情绪复刻"}
     except Exception as exc:
         return {"available": False,
@@ -96,14 +138,17 @@ def status(index_tts_home: str | Path | None = None,
            checkpoint_dir: str | Path | None = None) -> dict:
     idx = indextts_status(index_tts_home, checkpoint_dir)
     edge = edge_tts_status()
+    win = windows_status()
     chain = []
     if idx["available"]:
         chain.append("IndexTTS2（克隆/情绪/定长）")
     if edge["available"]:
         chain.append("edge-tts（免费兜底）")
+    if win["available"]:
+        chain.append("Windows 本机中文语音")
     return {
         "available": bool(chain), "chain": chain,
-        "indextts2": idx, "edge_tts": edge,
+        "indextts2": idx, "edge_tts": edge, "windows": win,
         "hint": "" if chain else "TTS 不可用：pip install edge-tts（免费）或部署 IndexTTS2 权重",
     }
 
@@ -160,6 +205,7 @@ def index_tts2_synthesize(text: str, out_wav: str, *, ref_audio: str,
         "actual_duration": actual, "target_duration": target_duration,
         "duration_error_ms": round(err * 1000, 1) if err is not None else None,
         "emotion": emotion, "cloned_from_ref": True,
+        "timestamps": _timestamps(out_wav, text),
         "seconds": round(time.time() - t0, 1),
         "supports_speed": True, "supports_emotion": True,
     }
@@ -167,8 +213,8 @@ def index_tts2_synthesize(text: str, out_wav: str, *, ref_audio: str,
 
 def edge_tts_synthesize(text: str, out_wav: str, *, voice: str | None = None,
                         target_duration: float | None = None,
-                        speed: float = 1.0) -> dict:
-    """Synthesize via free edge-tts; speed is adjusted by an estimate to hit target duration."""
+                        speed: float = 1.0, word_only: bool = False) -> dict:
+    """Synthesize via free edge-tts; returns WordBoundary cues for prosody alignment."""
     try:
         import asyncio
         import edge_tts
@@ -177,7 +223,8 @@ def edge_tts_synthesize(text: str, out_wav: str, *, voice: str | None = None,
                 "reason": f"edge-tts 未安装：pip install edge-tts（{type(exc).__name__}）"}
 
     voice_id = EDGE_VOICES.get(voice or "", voice) or DEFAULT_EDGE_VOICE
-    pct = int(round((speed - 1) * 100))
+    voice_id, pace, pitch = NEURAL_PROFILES.get(voice or "", (voice_id, 1., "+0Hz"))
+    pct = int(round((max(.5, min(2., speed * pace)) - 1) * 100))
     if target_duration and target_duration > 0.5:
         # Rough estimate: ~4.2 Chinese characters per second at neutral rate.
         est = max(1.0, len(text) / 4.2)
@@ -186,12 +233,23 @@ def edge_tts_synthesize(text: str, out_wav: str, *, voice: str | None = None,
 
     t0 = time.time()
     tmp_mp3 = str(out_wav) + ".edge.mp3"
+    cues: list[dict] = []
     try:
         async def _run():
-            tts = edge_tts.Communicate(text, voice_id, rate=rate)
-            await asyncio.wait_for(tts.save(tmp_mp3), timeout=max(18, len(text) / 2))
+            tts = edge_tts.Communicate(text, voice_id, rate=rate, pitch=pitch,
+                                       boundary="WordBoundary")
+            with open(tmp_mp3, "wb") as stream:
+                async for chunk in tts.stream():
+                    if chunk["type"] == "audio":
+                        stream.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary":
+                        cues.append({"word": chunk["text"], "start": chunk["offset"] / 1e7,
+                                     "end": (chunk["offset"] + chunk["duration"]) / 1e7})
 
-        asyncio.run(_run())
+        async def bounded():
+            await asyncio.wait_for(_run(), timeout=max(25, len(text)))
+
+        asyncio.run(bounded())
     except Exception as exc:
         Path(tmp_mp3).unlink(missing_ok=True)
         return {"ok": False, "provider": "edge-tts",
@@ -210,11 +268,30 @@ def edge_tts_synthesize(text: str, out_wav: str, *, voice: str | None = None,
         "actual_duration": actual, "target_duration": target_duration,
         "duration_error_ms": round(err * 1000, 1) if err is not None else None,
         "emotion": None, "cloned_from_ref": False,
-        "voice": voice_id, "rate": rate,
+        "voice": voice_id, "rate": rate, "pitch": pitch,
         "seconds": round(time.time() - t0, 1),
+        "word_times": cues, "timestamps": [] if word_only else _timestamps(out_wav, text),
+        "tempo_applied": True,
         "supports_speed": False, "supports_emotion": False,
         "note": "免费神经语音（不支持克隆/情绪复刻）",
     }
+
+
+def windows_synthesize(text: str, out_wav: str, *, voice: str | None = None,
+                       speed: float = 1.0, segment=None, expression: float = 1.0) -> dict:
+    """Synthesize via the installed Windows Chinese speech pack (offline, no API key)."""
+    from . import system_speech
+    result = system_speech.synthesize(text, out_wav, voice=voice, speed=speed,
+                                      segment=segment, expression=expression)
+    if not result.get("ok"):
+        return result
+    cues = result.get("timestamps") or []
+    word_times = [{"word": c.get("word"), "start": c.get("start"),
+                   "end": c.get("start", 0) + c.get("duration", 0)}
+                  for c in cues if c.get("word")]
+    result.update({"provider": "windows", "path": out_wav, "word_times": word_times,
+                   "supports_speed": False, "supports_emotion": False})
+    return result
 
 
 def synthesize(text: str, *, provider: str = "auto", out_path: str,
@@ -223,16 +300,29 @@ def synthesize(text: str, *, provider: str = "auto", out_path: str,
                emotion_audio: str | None = None, speed: float = 1.0,
                index_tts_home: str | Path | None = None,
                checkpoint_dir: str | Path | None = None,
-               fallback: bool = True) -> dict:
-    """Synthesize one phrase: IndexTTS2 first when ready, edge-tts as free fallback."""
+               fallback: bool = True, segment=None, expression: float = 1.0) -> dict:
+    """Synthesize one phrase: IndexTTS2 first when ready, edge-tts/Windows as fallback."""
     text = (text or "").strip()
     if not text:
         return {"ok": False, "reason": "文本为空"}
+    if provider == "windows":
+        result = windows_synthesize(text, out_path, voice=voice, speed=speed,
+                                    segment=segment, expression=expression)
+        if result.get("ok") or not fallback:
+            return result
+        fb = edge_tts_synthesize(text, out_path, voice=voice,
+                                 target_duration=target_duration, speed=speed)
+        if fb.get("ok"):
+            fb["fallback_reason"] = result.get("reason")
+        return fb
+
     idx = indextts_status(index_tts_home, checkpoint_dir)
     want_index = provider in ("indextts2", "indextts25") or (
         provider == "auto" and idx["available"] and ref_audio and Path(ref_audio).exists())
     if want_index:
         if not (ref_audio and Path(ref_audio).exists()):
+            if not fallback:
+                return {"ok": False, "provider": "indextts2", "reason": "未提供克隆参考音频"}
             fb = edge_tts_synthesize(text, out_path, voice=voice,
                                      target_duration=target_duration, speed=speed)
             if fb.get("ok"):
@@ -260,13 +350,19 @@ def synthesize(text: str, *, provider: str = "auto", out_path: str,
                              target_duration=target_duration, speed=speed)
     if fb.get("ok") and provider == "auto" and not idx["available"]:
         fb["fallback_reason"] = "IndexTTS2 未就绪"
+    if not fb.get("ok") and fallback:
+        win = windows_synthesize(text, out_path, voice=voice, speed=speed,
+                                 segment=segment, expression=expression)
+        if win.get("ok"):
+            win["fallback_reason"] = fb.get("reason")
+            return win
     return fb
 
 
 class EdgeTTSEngine:
     """Adapter implementing :class:`TTSEngine` for edge-tts."""
 
-    supports_speed = False
+    supports_speed = False  # tempo is applied deterministically by FFmpeg atempo
     supports_emotion = False
 
     def __init__(self, voice: str | None = None):
@@ -283,7 +379,7 @@ class EdgeTTSEngine:
 class IndexTTS2Engine:
     """Adapter implementing :class:`TTSEngine` for a local IndexTTS2 installation."""
 
-    supports_speed = True
+    supports_speed = False  # IndexTTS2 has no direct rate parameter; atempo handles speed
     supports_emotion = True
 
     def __init__(self, ref_audio: str, index_tts_home: str | Path | None = None,
@@ -303,3 +399,21 @@ class IndexTTS2Engine:
                                      emotion_audio=self.emotion_audio,
                                      index_tts_home=self.index_tts_home,
                                      checkpoint_dir=self.checkpoint_dir)
+
+
+class WindowsEngine:
+    """Adapter implementing :class:`TTSEngine` for the Windows Chinese speech pack."""
+
+    supports_speed = False
+    supports_emotion = True
+
+    def __init__(self, voice: str | None = None):
+        self.voice = voice
+
+    def synthesize(self, text: str, *, out_wav: str, emotion: str | None = None,
+                   speed: float = 1.0, voice: str | None = None,
+                   ref_audio: str | None = None, target_duration: float | None = None,
+                   **kwargs) -> dict:
+        return windows_synthesize(text, out_wav, voice=voice or self.voice,
+                                  speed=speed, segment=kwargs.get("segment"),
+                                  expression=kwargs.get("expression", 1.0))

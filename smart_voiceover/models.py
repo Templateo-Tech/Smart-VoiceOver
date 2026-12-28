@@ -6,13 +6,37 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+class DeliveryStyle(BaseModel):
+    """Coarse rhythm statistics extracted from a user-authorized dry-voice sample."""
+
+    opening: float = Field(default=1, ge=.9, le=1.1)
+    middle: float = Field(default=1, ge=.9, le=1.1)
+    closing: float = Field(default=1, ge=.9, le=1.1)
+    short_gap: float = Field(default=1, ge=.7, le=1.3)
+    long_gap: float = Field(default=1, ge=.7, le=1.3)
+    pace: float = Field(ge=.88, le=1.14)
+    pause: float = Field(ge=.7, le=1.35)
+    emphasis: float = Field(ge=.78, le=1.22)
+
+
+class StyleSample(BaseModel):
+    scene: Literal["auto", "product", "story", "news", "explainer"] = "auto"
+    profile: DeliveryStyle
+
+
 class VoiceDirection(BaseModel):
     """High-level delivery guidance shared by all segments."""
 
+    style_samples: list[StyleSample] = Field(default_factory=list, max_length=12)
+    delivery_style: DeliveryStyle | None = None
+    style_mix: float = Field(default=.65, ge=0, le=1)
+    pause_scale: float = Field(default=1, ge=.5, le=1.5)
     scenario: Literal["auto", "product", "explainer", "story", "news"] = "auto"
     tone: str = Field(default="自然交流", max_length=80)
     audience: str = Field(default="对镜头前的一位观众说话", max_length=120)
-    breath_mode: Literal["pause", "synthetic"] = "pause"
+    breath_mode: Literal["pause", "synthetic", "recorded"] = "pause"
+    breath_asset_id: str | None = Field(default=None, max_length=64)
+    breath_gain: float = Field(default=.65, ge=0, le=1.5)
     expression: float = Field(default=1, ge=0, le=1.5)
 
 
@@ -48,7 +72,7 @@ class VoicePlan(BaseModel):
 
 
 class VoiceEngineSettings(BaseModel):
-    provider: Literal["auto", "indextts2", "indextts25", "edge-tts"] = "auto"
+    provider: Literal["auto", "local", "indextts2", "indextts25", "edge-tts", "moss_nano", "windows"] = "auto"
     voice_type: str | None = Field(default=None, max_length=80)
     lang: Literal["ZH", "EN", "JA", "ES", "AR"] | None = "ZH"
     speed: float = Field(default=1, ge=.5, le=2)
