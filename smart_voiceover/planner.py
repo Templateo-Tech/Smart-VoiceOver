@@ -11,6 +11,7 @@ import json
 import re
 from collections.abc import Callable
 
+from . import persona
 from . import voice_delivery as delivery
 from .models import VoiceDirection, VoicePlan, VoiceSegment, VoiceoverDraft
 
@@ -136,7 +137,8 @@ def _focus(text: str, excited: bool) -> list[str]:
     return selected[:2]
 
 
-def draft(text: str, tone: str = "自然", direction: VoiceDirection | None = None) -> Plan:
+def draft(text: str, tone: str = "自然", direction: VoiceDirection | None = None,
+          voice: str | None = None) -> Plan:
     """Deterministic rule-based prosody plan; preserves every character of the script."""
     direction = direction or VoiceDirection(tone=tone)
     if not text.strip() or len(text) > 12000:
@@ -198,7 +200,7 @@ def draft(text: str, tone: str = "自然", direction: VoiceDirection | None = No
         items.append(Segment(text=phrase, emotion=emotion, speed=round(pace, 3),
                              pause_ms=pause, emphasis=focus, weak=weak, intonation=contour,
                              reason=reason, breath=breath))
-    return delivery.contextualize(Plan(segments=items, planner="rule"))
+    return persona.apply(delivery.contextualize(Plan(segments=items, planner="rule")), voice)
 
 
 def extract_json(content: str) -> str:
@@ -214,14 +216,15 @@ def extract_json(content: str) -> str:
 
 
 def decide(text: str, direction: VoiceDirection | None = None, *, tone: str = "自然",
-           llm_call: LLM_CALL | None = None, max_tokens: int | None = None) -> Plan:
+           llm_call: LLM_CALL | None = None, max_tokens: int | None = None,
+           voice: str | None = None) -> Plan:
     """Plan prosody with an optional semantic model, validating every strict invariant.
 
     ``llm_call(system_prompt, user_prompt)`` should return the raw assistant text (JSON).
     When omitted or on any model error, the deterministic rule plan is returned with a warning.
     """
     direction = direction or VoiceDirection(tone=tone)
-    original = draft(text, tone, direction)
+    original = draft(text, tone, direction, voice=voice)
     if llm_call is None:
         return original
     try:

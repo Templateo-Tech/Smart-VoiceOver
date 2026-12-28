@@ -57,7 +57,7 @@ def smart_synthesize(text: str, *, engine=None, provider: str = "auto",
     """
     direction = direction or VoiceDirection(tone=tone)
     plan = (VoicePlan(segments=segments, planner=planner) if segments is not None
-            else decide(text, direction, tone=tone, llm_call=llm_call))
+            else decide(text, direction, tone=tone, llm_call=llm_call, voice=voice))
     direction, spoken = delivery_style.apply(direction, plan.segments)
     texts = [normalize_reading(s.text, pronunciations) for s in spoken]
     warnings = list(plan.warnings)
@@ -98,7 +98,8 @@ def smart_synthesize(text: str, *, engine=None, provider: str = "auto",
                              word_cues=word_cues if any(word_cues) else None,
                              pause_scale=direction.pause_scale,
                              breath_path=breath_path, breath_gain=direction.breath_gain,
-                             rhythm=delivery_style.curve(direction), lang=lang)
+                             rhythm=delivery_style.curve(direction), lang=lang,
+                             persona_voice=voice)
     warnings.extend(assembled.get("warnings", []))
     actual_providers = list(dict.fromkeys(r.get("provider") or "unknown" for r in responses))
     if any(p not in ("indextts2", "indextts25", "windows") for p in actual_providers):

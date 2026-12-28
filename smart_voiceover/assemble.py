@@ -6,6 +6,7 @@ import wave
 from pathlib import Path
 
 from . import ffmpeg as ff
+from . import persona
 from . import prosody
 from . import voice_delivery as delivery
 from .models import VoiceSegment
@@ -14,14 +15,19 @@ from .models import VoiceSegment
 def assemble(files: list[str], segments: list[VoiceSegment], output: str, *, breath_mode: str = "pause",
              tempo_factors: list[float] | None = None, expression: float = 1,
              word_cues: list[list[dict]] | None = None, pause_scale: float = 1,
-             breath_path=None, breath_gain=.65, rhythm=None, lang=None) -> dict:
+             breath_path=None, breath_gain=.65, rhythm=None, lang=None,
+             persona_voice: str | None = None) -> dict:
     """Concatenate synthesized segments with intentional pauses and acoustic prosody.
 
     ``breath_mode`` is ``"pause"``, ``"synthetic"`` (band-limited noise envelope) or
     ``"recorded"`` (requires a short non-silent ``breath_path``). ``expression`` scales
     accent gain and pitch contour; ``0`` disables post-processing while retaining tempo
-    and pauses. ``word_cues`` must contain one cue list per input file.
+    and pauses.     ``word_cues`` must contain one cue list per input file. ``persona_voice`` modulates
+    accent gain, pause budget and breath gain for one of the four role personas.
     """
+    options = persona.assemble_options(persona_voice, expression, pause_scale, breath_gain)
+    expression, pause_scale, breath_gain = (options["expression"], options["pause_scale"],
+                                            options["breath_gain"])
     if len(files) != len(segments):
         raise ValueError("音频片段与口播计划不一致")
     if breath_mode not in ("pause", "synthetic", "recorded"):

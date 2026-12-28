@@ -12,19 +12,33 @@
 
 | 接口 | 关键参数 | 说明 |
 | --- | --- | --- |
-| `draft(text, tone="自然", direction=None)` | `VoiceDirection.scenario/tone/audience` | 确定性规则规划；按标点、转折词与意群切分，保护英文缩写（`Dr.`、`e.g.`、`U.S.`）与千分位数字，支持中/英/日/西/阿标点、反问与特指问句、风险提醒降速收束 |
-| `decide(text, direction=None, *, tone, llm_call, max_tokens)` | `llm_call(system_prompt, user_prompt, *, max_tokens=...) -> str` | 语义模型规划；校验原文逐字一致、重读/轻读词属于本句、同一词不冲突、`breath=true` 时 `pause_ms>=150`；`max_tokens` 在回调支持该关键字时透传，否则按默认上限计算 |
+| `draft(text, tone="自然", direction=None, voice=None)` | `VoiceDirection.scenario/tone/audience`，`voice` 为角色键/中文标签/音色 ID | 确定性规则规划；按标点、转折词与意群切分，保护英文缩写（`Dr.`、`e.g.`、`U.S.`）与千分位数字，支持中/英/日/西/阿标点、反问与特指问句、风险提醒降速收束；末尾执行跨句延续与角色画像调制 |
+| `decide(text, direction=None, *, tone, llm_call, max_tokens, voice=None)` | `llm_call(system_prompt, user_prompt, *, max_tokens=...) -> str` | 语义模型规划；校验原文逐字一致、重读/轻读词属于本句、同一词不冲突、`breath=true` 时 `pause_ms>=150`；`max_tokens` 在回调支持该关键字时透传，否则按默认上限计算；模型方案保留作者/模型意图，角色差异通过后处理参数生效 |
 | `normalize_reading(text, pronunciations)` | `dict[str, str]` | 单次最长匹配读音替换 |
 | `emotion_prompt(segment, direction)` | `VoiceSegment`, `VoiceDirection` | 生成交给 TTS 模型的情绪、重读、轻读与句尾语调指令 |
-| `assemble(files, segments, output, ...)` | `breath_mode`, `tempo_factors`, `expression`, `word_cues`, `pause_scale`, `breath_path`, `breath_gain`, `rhythm`, `lang` | 逐句 `atempo`、停顿、气口、重弱音与音高塑形、响度平衡和 WAV 拼接；`expression=0` 关闭后期音高与重弱音修饰；返回 `duration`、`segments`（含 `review`/`aligned_words`/`start`/`end`）与 `warnings` |
+| `persona.resolve / arc / apply / assemble_options` | `PERSONAS` 四角色画像、`voice`、`expression`、`pause_scale`、`breath_gain` | 角色画像解析（共享 Windows 音色名不参与唯一反查）、起承转合力度线性插值（4 控制点）、规则方案角色调制（逐字保真、参数限幅）与后处理参数换算 |
+| `assemble(files, segments, output, ...)` | `breath_mode`, `tempo_factors`, `expression`, `word_cues`, `pause_scale`, `breath_path`, `breath_gain`, `rhythm`, `lang`, `persona_voice` | 逐句 `atempo`、停顿、气口、重弱音与音高塑形、响度平衡和 WAV 拼接；`expression=0` 关闭后期音高与重弱音修饰；`persona_voice` 应用角色化表达/停顿/气息系数；返回 `duration`、`segments`（含 `review`/`aligned_words`/`start`/`end`）与 `warnings` |
 | `neural_take(texts, segments, voice, speed, work)` / `split_context(...)` | 分句列表、词时间戳 | Edge 连贯取按词边界与低能量间隔切分；断点不可靠或词时间戳畸形时返回 `None` 并逐句回退；仅对完整对齐词做重合成择优 |
 | `delivery_style.measure / upload / apply / curve` | `DeliveryStyle`, `StyleSample`, `style_mix` | 从已授权干声提取节奏/停顿/轻重统计；最多 12 条样本按场景匹配中位数（无匹配时退回 `auto` 组），`style_mix=0` 关闭作用，输出起／中／收节奏曲线 |
 | `system_speech.voices / render / markup / synthesize` | `items`, `voice`, `ssml`, `expression` | Windows WinRT 中文语音桥接；固定 PowerShell 脚本仅接收 JSON 数据，文本 XML 转义，语速限幅 0.5–2.0，输出 `word_times` 词区间 |
 | `synthesize(text, provider="auto", out_path=..., ...)` | `provider`, `voice`, `ref_audio`, `speed`, `target_duration`, `emotion`, `fallback` | 单句合成：IndexTTS2 优先、edge-tts/Windows 兜底；`fallback=False` 时严格返回失败；显式 `provider="windows"` 时不回退在线服务 |
-| `smart_synthesize(text, engine=None, ...)` | 同 `draft` + 引擎参数 + `breath_path` / `lang` | 完整入口，返回 `path`、`duration`、`segments`、`plan`、`actual_providers`、`warnings` |
+| `smart_synthesize(text, engine=None, ...)` | 同 `draft` + 引擎参数 + `breath_path` / `lang` / `voice` | 完整入口，自动把 `voice` 传入规划与 `assemble(persona_voice=...)`，返回 `path`、`duration`、`segments`、`plan`、`actual_providers`、`warnings` |
 | `providers.status(...)` / `providers.alignment_status()` / `phone_alignment.status()` | `index_tts_home`, `checkpoint_dir`；`MANDARIN_CTC_HOME` | 返回就绪引擎链 `chain`、可选模型降级清单 `degraded`、IndexTTS2 与 CTC 对齐状态；仅做本地检查，不触发下载 |
 
 约束：最多 96 个分句，每句最多 200 字，全篇最多 12000 字；`speed` 0.75–1.3，`pause_ms` 0–600，`tempo_factors` 0.5–2.0，`expression` 0–1.5，`pause_scale` 0.5–1.5，`breath_gain` 0–1.5；`breath=true` 时 `pause_ms` 至少 150ms。`breath_mode` 仅接受 `pause` / `synthetic` / `recorded`；`recorded` 需要提供 0.05–1 秒非静音吸气录音且由调用方负责授权。Edge 的四个角色 `male_normal` / `female_normal` / `male_professional` / `female_cute` 初始速率分别为 112% / 112% / 108% / 116%，`speed` 在此基础上调节；`NEURAL_PROFILES` 同步提供音高偏移。Windows 两个男声角色共用基础音色，通过有限 SSML 音高与语速区分。
+
+### 角色表演画像与篇章力度弧线
+
+`persona.PERSONAS` 定义四种角色，既与 `NEURAL_PROFILES` / `system_speech.PROFILES` 的音色、语速、音高保持同一口径，也独立声明表演参数：
+
+| 角色 | Edge / Windows 音色 | `break_scale` | `contour_gain` | `emphasis_gain` | `breath_bias` | 起承转合力度 `arc` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `female_cute` | `zh-CN-XiaoyiNeural` / `Microsoft Yaoyao` | 0.88 | 1.28 | 1.18 | -1 | 1.04 → 1.02 → 0.99 → 1.06 |
+| `male_professional` | `zh-CN-YunjianNeural` / `Microsoft Kangkang` | 1.22 | 0.78 | 1.06 | +1 | 0.98 → 1.02 → 1.06 → 0.94 |
+| `female_normal` | `zh-CN-XiaoxiaoNeural` / `Microsoft Huihui` | 1.00 | 1.00 | 1.00 | 0 | 1.01 → 1.00 → 1.01 → 0.98 |
+| `male_normal` | `zh-CN-YunxiNeural` / `Microsoft Kangkang` | 1.00 | 0.94 | 0.98 | 0 | 1.00 → 1.01 → 1.00 → 0.98 |
+
+`persona.apply` 只对 `planner="rule"` 的方案生效：按句序在四个 `arc` 控制点间线性插值，联合角色力度微调 `speed`（限幅 0.75–1.3）与 `pause_ms`（限幅 0–600），`male_professional` 对 ≥260ms 停顿追加气口并保证 `breath=true` 时停顿 ≥150ms；原文逐字不变。`persona.assemble_options` 只提供温和的后处理补充（停顿系数按 0.5 权重折算，避免与 `apply` 双重放大）。`resolve` 只接受可唯一确定角色的别名；Windows 两个男声共用的 `Microsoft Kangkang` 不参与反查。
 
 ## 能力边界
 
@@ -72,6 +86,9 @@ MOSS 完整模型、IndexTTS 2.5 与中文神经网络音素对齐模型均为�
 | `TTSRequest.provider` 未列入已实现的 `windows` | 数据契约补齐 `windows` | `test_tts_request_accepts_windows_provider` |
 | 模型方案 `breath=true` 可带 `pause_ms<150`，与气口契约冲突 | `decide` 校验并回退规则方案 | `test_model_breath_requires_minimum_pause` |
 | `system_speech.render` 的 `ssml` 数量不足时静默截断 | 长度校验，不一致即报错 | `test_render_validates_ssml_and_result_count` |
+| Windows 两个男声共用 `Microsoft Kangkang`，音色名反查角色会映射错人 | 共享音色名不注册为角色别名 | `test_persona_resolution_accepts_key_label_and_voice_ids` |
+| `female_normal` 在 Windows 与 Edge 的基础语速不一致（1.13 vs 1.12） | 统一为 1.12，画像与引擎共用同一口径 | `test_persona_profiles_stay_aligned_with_engine_profiles` |
+| 角色 `break_scale` 在 `draft` 与 `assemble` 两层全量叠乘，高 `pause_scale` 时角色差异被上限抹平 | `assemble_options` 按 0.5 权重折算停顿系数 | `test_assemble_options_respect_bounds` |
 
 ## 回归入口
 
@@ -79,10 +96,11 @@ MOSS 完整模型、IndexTTS 2.5 与中文神经网络音素对齐模型均为�
 python -m pytest -q
 ```
 
-覆盖：原文保真、缩写与多语言标点、语义焦点、模型异常回退、读音词典单次替换、输入边界、气口契约、引擎参数与回退、Windows 桥接、声学对齐、真实 WAV 拼接、变速与三种气息模式、表达风格参考。此类测试不等同于浏览器视觉验收或真实模型听评。
+覆盖：原文保真、缩写与多语言标点、语义焦点、模型异常回退、读音词典单次替换、输入边界、气口契约、引擎参数与回退、Windows 桥接、声学对齐、真实 WAV 拼接、变速与三种气息模式、表达风格参考、角色画像与力度弧线。此类测试不等同于浏览器视觉验收或真实模型听评。
 
 ## 版本更新记录
 
+- **0.2.3**：新增角色表演画像与篇章力度弧线（`persona`），补齐 `draft` / `decide` / `assemble` / `smart_synthesize` 的角色参数；统一 Windows 与 Edge 的 `female_normal` 语速口径，修复共享 Windows 音色名反查与角色停顿系数双重放大；新增 `tests/test_persona.py`（55 项回归）。
 - **0.2.2**：同步主仓库 `delivery_style.measure` 的 `pause` 标定（300 ms 中性停顿 + 稀疏样本收缩）；新增 `phone_alignment.status` / `providers.alignment_status` 与 `providers.status()["degraded"]` 可选模型降级清单，覆盖 MOSS 完整模型、IndexTTS 2.5、中文神经网络音素对齐模型未完成下载的运行契约；补充 `test_pause_profile_preserves_different_breath_lengths`、`test_missing_ctc_model_degrades_to_acoustic_alignment`、`test_unfinished_models_degrade_without_crash`。
 - **0.2.1**：修复 Windows 离线回退、Windows 词区间、韵律参数与词时间戳校验、畸形词时间戳切分、语义模型 `max_tokens` 透传及 `TTSRequest.provider` 契约；`edge` 依赖收敛至 `>=7.2,<8`；主仓库同步修复 Windows 智能口播词时间戳与 `split_context` / `assemble` 校验。
 - **0.2.0**：同步 Templateo 主仓库最新口播实现（场景化韵律/语义焦点/跨句延续、气口拼接与静音抵扣、读音词典、对齐与声学塑形、表达风格参考、Windows 语音桥接、Edge 连贯取与多语言角色），并修复上表 8 项缺陷。

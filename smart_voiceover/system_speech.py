@@ -98,7 +98,7 @@ def render(items: list[tuple[str, str, float]], voice: str | None = None, ssml: 
 
 PROFILES = {
     "male_normal": {"label": "普通男声", "voice": "Microsoft Kangkang", "pitch": 0, "pace": 1.12},
-    "female_normal": {"label": "普通女声", "voice": "Microsoft Huihui", "pitch": 0, "pace": 1.13},
+    "female_normal": {"label": "普通女声", "voice": "Microsoft Huihui", "pitch": 0, "pace": 1.12},
     "male_professional": {"label": "专业男声", "voice": "Microsoft Kangkang", "pitch": -1.2, "pace": 1.08},
     "female_cute": {"label": "可爱女声", "voice": "Microsoft Yaoyao", "pitch": 1.0, "pace": 1.16},
 }

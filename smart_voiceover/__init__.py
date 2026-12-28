@@ -7,6 +7,7 @@ from . import voice_delivery
 from . import phone_alignment
 from . import prosody
 from . import delivery_style
+from . import persona
 from . import system_speech
 from . import providers
 from .assemble import assemble
@@ -47,12 +48,12 @@ from .providers import (
     windows_synthesize,
 )
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 __all__ = [
     "__version__",
     "alignment", "delivery_style", "phone_alignment", "prosody", "providers",
-    "system_speech", "voice_delivery",
+    "system_speech", "voice_delivery", "persona",
     "assemble", "probe", "ffmpeg_run", "ffmpeg_version",
     "DeliveryStyle", "StyleSample",
     "Plan", "Segment", "SmartTTSRequest", "SmartVoiceParameters", "TTSRequest",

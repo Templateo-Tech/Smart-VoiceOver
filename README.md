@@ -10,6 +10,7 @@ Smart VoiceOver is a real TTS open-source project developed by the Templateo tea
 - **读音词典**：最多 30 条，按最长原词优先单次替换，避免替换结果被后续词条二次改写。
 - **声学对齐与韵律塑形**：Edge 连贯合成后用词时间戳与低能量间隔切分（不确定断点则逐句回退）；仅对完整对齐词施加重读/轻读音量包络与音高倾斜，支持普通话音节核/CTC 韵核对齐、句尾 `rise/fall` 曲线、节奏曲线与句内长静音修复。缺少 `rubberband` 时保留原调并给出警告。
 - **三种气口**：自然停顿（`pause`）、带限噪声合成轻气息（`synthetic`）、用户上传的 0.05–1 秒真人吸气录音（`recorded`）；自动抵扣句首/句尾已有自然静音，避免停顿叠加。
+- **角色表演画像与篇章力度弧线**：四种角色（`female_cute` / `male_professional` / `female_normal` / `male_normal`）不仅音色不同，停顿预算、气口倾向、句尾起伏增益、重音强度与「起—承—转—合」力度曲线也各自分化；角色调制保持原文逐字不变并严格限定在公开参数边界内。
 - **表达风格参考**：上传已授权的 3–120 秒单人干声，仅保留节奏/停顿/轻重统计（最多 12 条样本，按场景匹配中位数，不保留声纹或原音频）；生成期以节奏曲线微调起／中／收速度。
 - **多引擎与离线桥接**：本地 IndexTTS2（零样本克隆、情绪文本/参考音频、定长）、免费 edge-tts（4 个角色档位 + 多语言原生音色 + WordBoundary 时间戳）、Windows 本机中文语音 WinRT 桥接（`windows`）；也支持注入任意自定义引擎。
 - **真实时长拼接**：FFmpeg `atempo` 保持音高变速，逐句响度平衡、峰值保护与时间戳复核，输出带句级复核信息的 WAV。
@@ -54,6 +55,7 @@ result = smart_synthesize(
     direction=VoiceDirection(scenario="product", tone="自然交流", breath_mode="pause"),
     pronunciations={"B2B": "企业对企业"},
     provider="auto",              # IndexTTS2 就绪且有参考音频时优先，否则 edge-tts/Windows
+    voice="male_professional",    # 可选角色画像，影响停顿/气口/重音与力度弧线
     ref_audio="ref_voice.wav",    # IndexTTS2 零样本克隆参考音频
     out_wav="voiceover.wav",
 )
@@ -104,11 +106,12 @@ providers.synthesize("你好，世界。", provider="windows",
 
 | 函数 | 说明 |
 | --- | --- |
-| `draft(text, tone="自然", direction=None)` | 规则规划，返回 `VoicePlan`；严格保留原文字符与标点，最多 96 句、每句 ≤200 字、全篇 ≤12000 字，末尾做跨句表达力度延续 |
-| `decide(text, direction=None, llm_call=None)` | 语义模型规划 + 原文保真/韵律词/气口停顿校验；模型异常或违规时回退规则方案并附带 `warnings` |
+| `draft(text, tone="自然", direction=None, voice=None)` | 规则规划，返回 `VoicePlan`；严格保留原文字符与标点，最多 96 句、每句 ≤200 字、全篇 ≤12000 字，末尾做跨句表达力度延续与角色画像调制 |
+| `decide(text, direction=None, *, tone, llm_call, max_tokens, voice=None)` | 语义模型规划 + 原文保真/韵律词/气口停顿校验；模型异常或违规时回退规则方案并附带 `warnings`；模型方案保留作者意图，角色差异通过后处理参数体现 |
 | `normalize_reading(text, pronunciations)` | 单次最长匹配读音替换（≤30 项） |
 | `emotion_prompt(segment, direction)` | 将分句韵律转成情绪/重读/语调指令文本 |
-| `assemble(files, segments, output, ...)` | 逐句 `atempo`、停顿、气口、重弱音与音高塑形、响度平衡和 WAV 拼接，返回时长与句级复核时间戳 |
+| `assemble(files, segments, output, ..., persona_voice=None)` | 逐句 `atempo`、停顿、气口、重弱音与音高塑形、响度平衡和 WAV 拼接；`persona_voice` 应用角色化表达/停顿/气息系数，返回时长与句级复核时间戳 |
+| `persona.resolve / arc / apply / assemble_options` | 角色画像解析（角色键、中文标签或音色 ID）、起承转合力度插值、规则方案角色调制与后处理参数换算 |
 | `neural_take(texts, segments, voice, speed, work)` | Edge 连贯合成 + 词时间戳静音切分；断点不可靠时逐句回退 |
 | `split_context(path, texts, cues, work)` | 在已验证词边界与低能量间隔内切分连续语音 |
 | `delivery_style.measure / upload / apply / curve` | 表达风格参考分析、应用与节奏曲线 |
@@ -142,10 +145,11 @@ providers.synthesize("你好，世界。", provider="windows",
 python -m pytest -q
 ```
 
-测试覆盖原文保真、缩写与多语言标点、模型异常回退、词典替换、气口约束、输入边界、引擎回退、Windows 桥接、声学对齐、真实 WAV 拼接、变速与三种气息模式。测试不等同于真实模型听评；真实音色、连读与语义情感最终听感需部署引擎后人工听评。
+测试覆盖原文保真、缩写与多语言标点、模型异常回退、词典替换、气口约束、输入边界、引擎回退、Windows 桥接、声学对齐、真实 WAV 拼接、变速、三种气息模式与角色画像/力度弧线。测试不等同于真实模型听评；真实音色、连读与语义情感最终听感需部署引擎后人工听评。
 
 ## 版本更新记录
 
+- **0.2.3**：新增角色表演画像与篇章力度弧线（`persona`），四种角色在停顿预算、气口倾向、句尾起伏、重音强度和起承转合曲线上分化；`draft` / `decide` / `assemble` / `smart_synthesize` 支持 `voice` 与 `persona_voice` 参数；统一 Windows 与 Edge 的 `female_normal` 语速口径（1.12），修复共享 Windows 音色名无法唯一反查角色及角色停顿系数在 assemble 层双重放大的问题；新增 `tests/test_persona.py`。
 - **0.2.2**：同步主仓库表达风格 `pause` 标定（300 ms 中性停顿 + 稀疏样本向中性收缩）；新增可选模型就绪状态与降级清单（`providers.status` / `alignment_status` / `phone_alignment.status`），明确 MOSS 完整模型、IndexTTS 2.5 与中文神经网络音素对齐模型下载未完成时仍可用 edge-tts/Windows + 声学估计完整运行；补充对应回归测试。
 - **0.2.1**：修复 Windows 显式离线模式静默回退在线 Edge、Windows 词边界时间戳缺少 `end` 导致重弱音无法对齐、`assemble` 韵律参数与词时间戳元素缺少校验、`split_context` 遇到畸形词时间戳抛异常、`decide(max_tokens=...)` 参数未透传，以及 `TTSRequest.provider` 缺少 `windows`；`edge` 依赖收敛至 `>=7.2,<8`。
 - **0.2.0**：同步 Templateo 主仓库最新 Smart VoiceOver 实现——场景化韵律与语义焦点、跨句表达延续、音节核/CTC 对齐与重弱音塑形、气口拼接与静音抵扣、表达风格参考、Edge 连贯取与 WordBoundary 时间戳、Windows WinRT 桥接、4 角色档位与多语言音色；修复英文缩写误切、焦点词截断、`fallback=False` 失效、IndexTTS2 逐句语速丢失、词时间戳/换气模式/SSML 数量校验与模型气口停顿约束。
